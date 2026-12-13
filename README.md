@@ -157,12 +157,22 @@ igen för att göra uppgiften till en vanlig engångsuppgift.
 
 ## Påminnelser
 
+**Exempel – "Vattna granen varje dag kl 20":** skapa uppgiften, klicka på
+den, sätt **Förfaller** till idag med tiden **20:00**, slå på
+**Återkommande** var **1 dag** och tilldela den till dig själv. Har du
+kopplat din telefon under **Notiser** får du en push kl 20 varje kväll.
+Trycker du **Klar** i notisen (eller bockar av i panelen/kortet) flyttas
+den till nästa kväll.
+
 Sätter du bara ett **datum** på en uppgifts förfallodag är det precis som
 innan – ingen påminnelse skickas, det syns bara i panelen och på HA:s eget
 todo-kort. Lägger du dessutom till en **tid** (klicka på uppgiften → fältet
 "Förfaller") kan Family Todo skicka en **mobilpush** till den tilldelade
 personen om uppgiften fortfarande inte är avbockad när den tiden är inne –
-en gång, ingen upprepad tjatpåminnelse. Notisen har en **Klar**-knapp
+en gång per tillfälle. En **återkommande** uppgift som inte bockats av
+påminns igen vid nästa tillfälle, så "Vattna granen", varje dag kl 20:00,
+påminner varje kväll tills den är gjord (ingen extra tjat samma kväll).
+Notisen har en **Klar**-knapp
 (i HA:s mobilapp) som bockar av uppgiften direkt från telefonen - en
 återkommande uppgift rullar då vidare precis som vid avbockning i panelen.
 

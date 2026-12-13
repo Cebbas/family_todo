@@ -1,8 +1,12 @@
 """Push reminder for overdue, un-reminded todo items.
 
 Runs a periodic sweep (every REMINDER_CHECK_INTERVAL_SECONDS) over every
-Family Todo list's items. An item gets exactly one reminder, fired once its
-`due` datetime has passed while it's still `needs_action`, provided:
+Family Todo list's items. An item gets one reminder per occurrence, fired
+once its `due` datetime has passed while it's still `needs_action`. A plain
+item has a single occurrence (`due`); a recurring one that hasn't been
+checked off also counts every later step of its interval as an occurrence
+(`_current_occurrence`), so "Vattna granen, varje dag kl 20" reminds again
+the next evening if yesterday's wasn't ticked off. Provided:
 
 - `due` has a time component (a plain date like "2026-01-01" has no
   "klockslag" to remind at, so date-only items are silently skipped - see
@@ -29,6 +33,7 @@ from homeassistant.util import dt as dt_util
 from .const import CONF_OWNER_USER_ID, DOMAIN, REMINDER_CHECK_INTERVAL_SECONDS
 from .notify_map import async_get_notify_map_store
 from .permissions import async_is_adult
+from .store import _MAX_CATCH_UP_STEPS
 
 # Mobilappens "Klar"-knapp i påminnelsen (se _reminder_payload) - HA:s
 # mobilapp skickar tillbaka knappens action-sträng i ett
@@ -71,6 +76,23 @@ def _due_datetime(value: str | None) -> datetime | None:
     return parsed
 
 
+def _current_occurrence(due_dt: datetime, recurrence, now: datetime) -> datetime:
+    """Senaste tillfället som infallit (<= now), räknat från `due` i uppgiftens rytm.
+
+    Utan upprepning är det alltid `due`. Klockslaget följer med i lokal tid,
+    precis som när uppgiften rullar vidare (store.py:Recurrence.roll_due).
+    """
+    if recurrence is None:
+        return due_dt
+    occurrence = dt_util.as_local(due_dt)
+    for _ in range(_MAX_CATCH_UP_STEPS):
+        nxt = recurrence.next_date(occurrence)
+        if nxt > now:
+            break
+        occurrence = nxt
+    return occurrence
+
+
 async def _async_check_due_reminders(hass: HomeAssistant, _now) -> None:
     domain_data = hass.data.get(DOMAIN)
     if not domain_data:
@@ -93,11 +115,16 @@ async def _async_check_due_reminders(hass: HomeAssistant, _now) -> None:
 
         changed = False
         for item in model.items:
-            if item.status == "completed" or item.reminder_sent:
+            if item.status == "completed":
                 continue
             due_dt = _due_datetime(item.due)
             if due_dt is None or due_dt > now:
                 continue
+            occurrence = _current_occurrence(due_dt, item.recurrence, now)
+            if item.reminder_sent:
+                reminded = _due_datetime(item.reminded_for) or due_dt
+                if reminded >= occurrence:
+                    continue
 
             person_entity_id = person_entity_by_name.get(item.assignee) if item.assignee else None
             service = notify_map.get(person_entity_id) if person_entity_id else None
@@ -125,6 +152,7 @@ async def _async_check_due_reminders(hass: HomeAssistant, _now) -> None:
                     item.assignee,
                 )
             item.reminder_sent = True
+            item.reminded_for = occurrence.isoformat()
             changed = True
 
         if changed:

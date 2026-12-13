@@ -1425,7 +1425,9 @@ class FamilyTodoPanel extends HTMLElement {
         const duePrefix = item.recurrence ? "Nästa: " : "";
         meta.innerHTML += `<span><ha-icon icon="mdi:calendar"></ha-icon> ${duePrefix}${_esc(_formatDue(item.due))}</span>`;
         if (_hasDueTime(item.due) && !done) {
-          const label = item.reminder_sent ? "Påminnelse skickad" : "Påminnelse skickas om inte avbockad";
+          const label = item.reminder_sent
+            ? (item.recurrence ? "Påminnelse skickad – påminner igen nästa tillfälle om den inte bockas av" : "Påminnelse skickad")
+            : "Påminnelse skickas om inte avbockad";
           meta.innerHTML += `<span title="${_esc(label)}"><ha-icon icon="${item.reminder_sent ? "mdi:bell-check-outline" : "mdi:bell-outline"}"></ha-icon></span>`;
         }
       }

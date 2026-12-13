@@ -36,7 +36,10 @@ search, but mirrored into the description block like the assignee is.
 `reminder_sent` backs the due-date push reminder (see reminders.py): it's
 set once a reminder has gone out for the item's *current* `due`, and reset
 to False by todo.py whenever `due` changes (including a recurrence
-rollover), so the next occurrence can be reminded about too.
+rollover), so the next occurrence can be reminded about too. A recurring
+item that is *not* checked off gets reminded again at each later
+occurrence (`reminded_for` records which one was reminded last), so a
+daily "Vattna granen kl 20" keeps nagging every evening until it's done.
 """
 from __future__ import annotations
 
@@ -255,6 +258,10 @@ class TodoItemData:
     recurrence: Recurrence | None = None
     last_completed: str | None = None  # ISO date of the last time this was checked off
     reminder_sent: bool = False  # se reminders.py - nollställs varje gång `due` ändras
+    # Vilket tillfälle (ISO-datetime) senaste påminnelsen gällde - för en
+    # återkommande uppgift som inte bockats av påminns det igen vid nästa
+    # tillfälle (se reminders.py). None = `due` självt (äldre data).
+    reminded_for: str | None = None
     quantity: str | None = None  # fritext, t.ex. "2" eller "500 g" - mest för inköpslistor
     completion_log: list[CompletionLogEntry] = field(default_factory=list)  # äldst först
 
@@ -271,6 +278,7 @@ class TodoItemData:
             "recurrence": self.recurrence.to_dict() if self.recurrence else None,
             "last_completed": self.last_completed,
             "reminder_sent": self.reminder_sent,
+            "reminded_for": self.reminded_for,
             "quantity": self.quantity,
             "completion_log": [e.to_dict() for e in self.completion_log],
         }
@@ -290,6 +298,7 @@ class TodoItemData:
             recurrence=Recurrence.from_dict(recurrence_data) if recurrence_data else None,
             last_completed=data.get("last_completed"),
             reminder_sent=bool(data.get("reminder_sent", False)),
+            reminded_for=data.get("reminded_for"),
             quantity=data.get("quantity"),
             completion_log=[CompletionLogEntry.from_dict(e) for e in data.get("completion_log") or []],
         )

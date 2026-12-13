@@ -1,0 +1,50 @@
+name: Release
+
+# Creates a GitHub release (which is what HACS offers as an update) whenever
+# main carries a version in manifest.json that has no release yet. The release
+# notes come from release-notes/<version>.md when that file exists, otherwise
+# GitHub generates them from the merged pull requests.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create release if the manifest version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version custom_components/family_todo/manifest.json)
+          tag="v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists - nothing to do."
+            exit 0
+          fi
+          notes="release-notes/${version}.md"
+          title="$tag"
+          if [ -f "$notes" ]; then
+            # A first line "# Title" becomes the release title.
+            if head -1 "$notes" | grep -q '^# '; then
+              title=$(head -1 "$notes" | sed 's/^# //')
+              tail -n +2 "$notes" > notes.md
+            else
+              cp "$notes" notes.md
+            fi
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --generate-notes
+          fi
