@@ -942,10 +942,19 @@ async def ws_get_notify_map(hass: HomeAssistant, connection, msg):
     connection.send_result(msg["id"], {"map": dict(notify_map)})
 
 
+def _require_admin(connection, msg: dict) -> bool:
+    """Bara HA-administratörer - skickar själv felet. Används för det som
+    påverkar andra personer (vart deras påminnelser skickas)."""
+    if connection.user is not None and connection.user.is_admin:
+        return True
+    connection.send_error(msg["id"], "unauthorized", "Bara en administratör kan ändra notiskopplingarna.")
+    return False
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/set_notify_target",
-        vol.Required("person_entity_id"): str,
+        vol.Required("person_entity_id"): vol.All(str, vol.Match(r"^person\.[a-z0-9_]+$")),
         vol.Optional("service"): vol.Any(str, None),
     }
 )
@@ -955,8 +964,16 @@ async def ws_set_notify_target(hass: HomeAssistant, connection, msg):
 
     Global, listoberoende - se notify_map.py för varför det inte går att
     härleda automatiskt vilken notify.*-tjänst som hör till en person.
+    Bara administratörer: kopplingen styr vart andras påminnelser skickas.
+    Tjänsten måste vara en registrerad notify.*-tjänst.
     """
-    await async_get_notify_map_store(hass).async_set(msg["person_entity_id"], msg.get("service"))
+    if not _require_admin(connection, msg):
+        return
+    service = msg.get("service") or None
+    if service and not hass.services.has_service("notify", service):
+        connection.send_error(msg["id"], "not_found", f"notify.{service} finns inte")
+        return
+    await async_get_notify_map_store(hass).async_set(msg["person_entity_id"], service)
     connection.send_result(msg["id"], {"ok": True})
 
 
@@ -974,6 +991,11 @@ async def ws_send_test_notification(hass: HomeAssistant, connection, msg):
     (se reminders.py), så ett lyckat test verkligen speglar hur en riktig
     påminnelse skulle bete sig.
     """
+    if not _require_admin(connection, msg):
+        return
+    if not hass.services.has_service("notify", msg["service"]):
+        connection.send_error(msg["id"], "not_found", f"notify.{msg['service']} finns inte")
+        return
     try:
         await hass.services.async_call(
             "notify",

@@ -5,7 +5,10 @@ full stored state - items, sections, ordering - alongside the entry's own
 config and the (redacted) global person -> notify service mapping, since
 that's the other piece of state a "why isn't this reminder firing" report
 would need. Task/section text itself isn't redacted: it's the household's
-own data about their own list, the point of asking for it is to read it.
+own data about their own list, the point of asking for it is to read it -
+but names of people (assignee, who checked something off) and the
+description (which mirrors the assignee, see store.combine_description)
+are redacted, as are notification images.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from .notify_map import async_get_notify_map_store
 # phone - not needed to diagnose a list/reminder problem, and this
 # diagnostics export is the kind of thing that might get pasted into a
 # GitHub issue.
-TO_REDACT = {"owner_user_id", "notify_map"}
+TO_REDACT = {"owner_user_id", "notify_map", "assignee", "by", "description", "image"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
