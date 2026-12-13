@@ -29,8 +29,15 @@ class _FakeConnection:
 
 
 class _FakeUser:
-    def __init__(self, user_id):
+    def __init__(self, user_id, is_admin=False):
         self.id = user_id
+        self.is_admin = is_admin
+
+
+def _admin_connection():
+    conn = _FakeConnection()
+    conn.user = _FakeUser("admin", is_admin=True)
+    return conn
 
 
 class _FakePersonsStore:
@@ -120,9 +127,10 @@ async def test_get_notify_map_empty_by_default(hass):
 
 
 async def test_set_notify_target_then_get_notify_map_round_trips(hass):
+    hass.services.async_register("notify", "mobile_app_annas_phone", lambda call: None)
     await ws_api.ws_set_notify_target.__wrapped__(
         hass,
-        _FakeConnection(),
+        _admin_connection(),
         {"id": 1, "person_entity_id": "person.anna", "service": "mobile_app_annas_phone"},
     )
 
@@ -133,13 +141,14 @@ async def test_set_notify_target_then_get_notify_map_round_trips(hass):
 
 
 async def test_set_notify_target_with_no_service_clears_mapping(hass):
+    hass.services.async_register("notify", "mobile_app_annas_phone", lambda call: None)
     await ws_api.ws_set_notify_target.__wrapped__(
         hass,
-        _FakeConnection(),
+        _admin_connection(),
         {"id": 1, "person_entity_id": "person.anna", "service": "mobile_app_annas_phone"},
     )
     await ws_api.ws_set_notify_target.__wrapped__(
-        hass, _FakeConnection(), {"id": 2, "person_entity_id": "person.anna"}
+        hass, _admin_connection(), {"id": 2, "person_entity_id": "person.anna"}
     )
 
     connection = _FakeConnection()
@@ -152,7 +161,7 @@ async def test_send_test_notification_calls_the_notify_service(hass):
     calls = []
     hass.services.async_register("notify", "annas_phone", lambda call: calls.append(call.data))
 
-    connection = _FakeConnection()
+    connection = _admin_connection()
     await ws_api.ws_send_test_notification.__wrapped__(
         hass, connection, {"id": 1, "service": "annas_phone"}
     )
@@ -169,7 +178,7 @@ async def test_send_test_notification_reports_error_when_service_fails(hass):
 
     hass.services.async_register("notify", "trasig_tjanst", _boom)
 
-    connection = _FakeConnection()
+    connection = _admin_connection()
     await ws_api.ws_send_test_notification.__wrapped__(
         hass, connection, {"id": 1, "service": "trasig_tjanst"}
     )
@@ -180,14 +189,14 @@ async def test_send_test_notification_reports_error_when_service_fails(hass):
 
 
 async def test_send_test_notification_reports_error_for_unknown_service(hass):
-    connection = _FakeConnection()
+    connection = _admin_connection()
     await ws_api.ws_send_test_notification.__wrapped__(
         hass, connection, {"id": 1, "service": "finns_inte"}
     )
 
     assert connection.result is None
     assert connection.error is not None
-    assert connection.error[0] == "send_failed"
+    assert connection.error[0] == "not_found"
 
 
 # ---- adult/child write permission (create_item as the representative case -
@@ -773,3 +782,26 @@ async def test_set_item_extra_image_accepts_whitelisted_urls_and_rejects_others(
         hass, _FakeConnection(), {"id": 4, "entry_id": "tasks", "uid": uid, "image": None}
     )
     assert entity._model().get(uid).image is None
+
+
+async def test_notify_commands_require_admin(hass):
+    hass.services.async_register("notify", "annas_phone", lambda call: None)
+    for conn in (_FakeConnection(), _FakeConnection(user_id="barn")):
+        await ws_api.ws_set_notify_target.__wrapped__(
+            hass, conn, {"id": 1, "person_entity_id": "person.anna", "service": "annas_phone"}
+        )
+        assert conn.error[0] == "unauthorized"
+        conn2 = _FakeConnection(user_id="barn")
+        await ws_api.ws_send_test_notification.__wrapped__(hass, conn2, {"id": 2, "service": "annas_phone"})
+        assert conn2.error[0] == "unauthorized"
+    conn = _FakeConnection()
+    await ws_api.ws_get_notify_map.__wrapped__(hass, conn, {"id": 3})
+    assert conn.result["map"] == {}
+
+
+async def test_set_notify_target_rejects_unknown_service(hass):
+    conn = _admin_connection()
+    await ws_api.ws_set_notify_target.__wrapped__(
+        hass, conn, {"id": 1, "person_entity_id": "person.anna", "service": "finns_inte"}
+    )
+    assert conn.error[0] == "not_found"

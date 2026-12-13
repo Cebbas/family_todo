@@ -447,7 +447,7 @@ class FamilyTodoPanel extends HTMLElement {
     for (const list of this._lists) {
       const btn = document.createElement("button");
       btn.className = "ft-tab" + (this._activeListId === list.entry_id ? " active" : "");
-      btn.innerHTML = `<ha-icon icon="${list.icon || _defaultListIcon(list)}"></ha-icon>`;
+      btn.innerHTML = `<ha-icon icon="${_esc(list.icon || _defaultListIcon(list))}"></ha-icon>`;
       btn.append(list.name);
       btn.addEventListener("click", async () => {
         this._activeListId = list.entry_id;
@@ -528,7 +528,7 @@ class FamilyTodoPanel extends HTMLElement {
       const btn = document.createElement("button");
       btn.className = "text";
       btn.title = title;
-      btn.innerHTML = `<ha-icon icon="${icon}"></ha-icon>`;
+      btn.innerHTML = `<ha-icon icon="${_esc(icon)}"></ha-icon>`;
       btn.addEventListener("click", async () => {
         this._weekOffset = delta === 0 ? 0 : this._weekOffset + delta;
         await this._reloadAgenda();
@@ -660,6 +660,15 @@ class FamilyTodoPanel extends HTMLElement {
         satt på förfallodatumet (inte bara ett datum) skickar då en påminnelse dit automatiskt,
         om uppgiften fortfarande inte är avbockad när tiden är inne.</p>
     `;
+    // Kopplingen styr vart andras påminnelser skickas - bara administratörer
+    // får ändra den (backend kräver admin för set_notify_target/testnotis).
+    const isAdmin = !!(this._hass && this._hass.user && this._hass.user.is_admin);
+    if (!isAdmin) {
+      const note = document.createElement("div");
+      note.className = "ft-empty";
+      note.textContent = "Bara en administratör kan ändra kopplingarna.";
+      card.appendChild(note);
+    }
     if (!this._persons.length) {
       const empty = document.createElement("div");
       empty.className = "ft-empty";
@@ -679,6 +688,7 @@ class FamilyTodoPanel extends HTMLElement {
         `<option value="">Ingen påminnelse</option>` +
         this._notifyServices.map((s) => `<option value="${_esc(s)}">${_esc(s)}</option>`).join("");
       select.value = this._notifyMap[person.entity_id] || "";
+      select.disabled = !isAdmin;
       select.addEventListener("change", async () => {
         await this._hass.callWS({
           type: "family_todo/set_notify_target",
@@ -694,7 +704,7 @@ class FamilyTodoPanel extends HTMLElement {
       const testBtn = document.createElement("button");
       testBtn.className = "text";
       testBtn.innerHTML = `<ha-icon icon="mdi:bell-ring-outline"></ha-icon> Skicka test`;
-      testBtn.disabled = !select.value;
+      testBtn.disabled = !select.value || !isAdmin;
       const status = document.createElement("span");
       status.style.cssText = "font-size:12px; margin-left:6px;";
       testBtn.addEventListener("click", async () => {
@@ -806,7 +816,7 @@ class FamilyTodoPanel extends HTMLElement {
 
     const header = document.createElement("div");
     header.className = "ft-card-header";
-    header.innerHTML = `<ha-icon icon="${list.icon || _defaultListIcon(list)}"></ha-icon>
+    header.innerHTML = `<ha-icon icon="${_esc(list.icon || _defaultListIcon(list))}"></ha-icon>
       <input type="text" class="ft-name" value="${_esc(list.name)}" />`;
     const nameInput = header.querySelector("input");
     nameInput.addEventListener("change", async () => {
@@ -997,7 +1007,7 @@ class FamilyTodoPanel extends HTMLElement {
     const header = document.createElement("div");
     header.className = "ft-section-header";
     if (section) {
-      header.innerHTML = `<ha-icon icon="${section.icon || this._areaIcon(section.area_id)}"></ha-icon>
+      header.innerHTML = `<ha-icon icon="${_esc(section.icon || this._areaIcon(section.area_id))}"></ha-icon>
         <span class="ft-section-name">${_esc(section.name)}</span>`;
       header.prepend(this._mkDragHandle("Dra för att flytta sektionen", (ev) =>
         this._startDrag(ev, "section", { list, sectionId: section.id })
@@ -2128,10 +2138,15 @@ function _defaultListIcon(list) {
   return list.list_type === "shopping" ? "mdi:cart" : "mdi:format-list-checks";
 }
 
+// Escapar även citattecken - _esc används både i text och inne i
+// attribut (value="…", icon="…"), och textContent->innerHTML escapar inte ".
 function _esc(str) {
-  const div = document.createElement("div");
-  div.textContent = str == null ? "" : String(str);
-  return div.innerHTML;
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 const _RECURRENCE_UNIT_WORDS = { days: "dag", weeks: "vecka", months: "månad" };
