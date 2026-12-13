@@ -41,6 +41,14 @@ class FamilyTodoPanel extends HTMLElement {
     }
   }
 
+  // HA sätter `narrow` på panelen på smal skärm (mobil) - då döljs
+  // sidomenyn och panelen måste själv visa ☰-knappen för att öppna den,
+  // samma som Family Planner-panelen.
+  set narrow(narrow) {
+    this._narrow = !!narrow;
+    this.toggleAttribute("narrow", this._narrow);
+  }
+
   get hass() {
     return this._hass;
   }
@@ -52,6 +60,10 @@ class FamilyTodoPanel extends HTMLElement {
           max-width: 720px; margin: 0 auto;
           font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); }
         *, *::before, *::after { box-sizing: border-box; }
+        .menu-btn { display: none; background: none; border: none; padding: 4px; margin-left: -4px;
+          cursor: pointer; color: var(--primary-text-color); align-items: center; }
+        .menu-btn ha-icon { --mdc-icon-size: 24px; color: var(--primary-text-color); }
+        :host([narrow]) .menu-btn { display: inline-flex; }
         h1 { font-size: 24px; font-weight: 400; color: var(--primary-text-color); margin: 4px 0 4px 0;
           display: flex; align-items: center; gap: 10px; }
         h1 ha-icon { --mdc-icon-size: 28px; color: var(--primary-color); }
@@ -169,13 +181,16 @@ class FamilyTodoPanel extends HTMLElement {
         .ft-log-late { color: var(--error-color, #db4437); }
         .ft-log-ok { color: var(--success-color, #2e7d32); }
       </style>
-      <h1><ha-icon icon="mdi:format-list-checks"></ha-icon>Att göra</h1>
+      <h1><button class="menu-btn" id="menu-btn" title="Meny" aria-label="Meny"><ha-icon icon="mdi:menu"></ha-icon></button><ha-icon icon="mdi:format-list-checks"></ha-icon>Att göra</h1>
       <p class="subtitle">Skapa listor här - varje lista blir en riktig todo-lista i Home Assistant
         (funkar med röstassistenten och det inbyggda todo-kortet). Delsteg och tilldelning per uppgift
         finns bara här i panelen.</p>
       <div class="ft-tabs" id="tabs"></div>
       <div id="content"></div>
     `;
+    this.shadowRoot.getElementById("menu-btn").addEventListener("click", () => {
+      this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
+    });
     await this._reloadLists();
   }
 
