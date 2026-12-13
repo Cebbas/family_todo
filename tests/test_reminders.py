@@ -202,3 +202,65 @@ async def test_unrelated_and_malformed_actions_are_ignored(hass):
     for action in ("SOMETHING_ELSE", f"{DONE_ACTION_PREFIX}no-separator", f"{DONE_ACTION_PREFIX}other::{uid}"):
         await async_handle_notification_action(hass, Event(MOBILE_APP_ACTION_EVENT, {"action": action}))
     assert entity._model().get(uid).status == "needs_action"
+
+
+# ---- återkommande uppgift som inte bockats av: påminns vid varje tillfälle ----
+
+async def _setup_anna(hass):
+    hass.states.async_set("person.anna", "home", {"friendly_name": "Anna"})
+    await async_get_notify_map_store(hass).async_set("person.anna", "mobile_app_annas_phone")
+    calls = []
+    hass.services.async_register("notify", "mobile_app_annas_phone", lambda call: calls.append(call))
+    return calls
+
+
+async def test_daily_recurring_item_is_reminded_again_next_day_if_not_checked_off(hass):
+    from custom_components.family_todo.store import Recurrence
+
+    entity = await _make_entity(hass)
+    calls = await _setup_anna(hass)
+    await entity.async_create_todo_item(TodoItem(summary="Vattna granen"))
+    uid = entity.todo_items[0].uid
+    # Missad igår kväll: förfallotid för ett dygn + 5 min sedan, påminnelse redan skickad då.
+    due = dt_util.now() - timedelta(days=1, minutes=5)
+    entity._model().update(
+        uid, assignee="Anna", due=due.isoformat(), recurrence=Recurrence(interval=1, unit="days"), reminder_sent=True
+    )
+
+    await _async_check_due_reminders(hass, dt_util.now())
+    assert len(calls) == 1
+    item = entity._model().get(uid)
+    assert item.reminder_sent is True
+    assert dt_util.parse_datetime(item.reminded_for) > due
+
+    # Samma kväll igen: ingen dubblett.
+    await _async_check_due_reminders(hass, dt_util.now())
+    assert len(calls) == 1
+
+
+async def test_recurring_item_not_reminded_twice_for_same_occurrence(hass):
+    from custom_components.family_todo.store import Recurrence
+
+    entity = await _make_entity(hass)
+    calls = await _setup_anna(hass)
+    await entity.async_create_todo_item(TodoItem(summary="Vattna granen"))
+    uid = entity.todo_items[0].uid
+    entity._model().update(
+        uid, assignee="Anna", due=_overdue(), recurrence=Recurrence(interval=1, unit="days")
+    )
+
+    await _async_check_due_reminders(hass, dt_util.now())
+    await _async_check_due_reminders(hass, dt_util.now())
+    assert len(calls) == 1
+
+
+async def test_non_recurring_item_still_reminded_only_once(hass):
+    entity = await _make_entity(hass)
+    calls = await _setup_anna(hass)
+    await entity.async_create_todo_item(TodoItem(summary="Läxor"))
+    uid = entity.todo_items[0].uid
+    old_due = (dt_util.now() - timedelta(days=3)).isoformat()
+    entity._model().update(uid, assignee="Anna", due=old_due, reminder_sent=True)
+
+    await _async_check_due_reminders(hass, dt_util.now())
+    assert calls == []

@@ -39,6 +39,10 @@
   idén nedan under Sysslor - gäller alla uppgifter med tid, inte bara
   återkommande sysslor.
 
+- [x] Återkommande uppgift som inte bockats av påminns igen vid varje nytt
+  tillfälle (t.ex. "Vattna granen" varje dag kl 20 - påminner varje kväll
+  tills den gjorts), inte bara första gången (`reminded_for`, v0.8.2)
+
 ## Inköpslistor (v0.5)
 - [x] Egen listtyp (`list_type`: `tasks`/`shopping`, `const.py`) - inte en
   separat datamodell eller egen entitetsklass, samma `todo.*`-entitet och
