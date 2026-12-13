@@ -71,6 +71,7 @@ class FamilyTodoPanel extends HTMLElement {
         .ft-card-header ha-icon { --mdc-icon-size: 24px; color: var(--primary-color); flex-shrink: 0; }
         .ft-card-header input[type="text"].ft-name { font-size: 16px; font-weight: 500; flex: 1; }
         .ft-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+        .ft-image-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
         input[type="text"], input[type="date"], input[type="time"], select {
           padding: 8px 10px; border-radius: 6px; min-width: 120px;
           border: 1px solid var(--divider-color, #ccc); background: var(--card-background-color);
@@ -1425,10 +1426,14 @@ class FamilyTodoPanel extends HTMLElement {
         const duePrefix = item.recurrence ? "Nästa: " : "";
         meta.innerHTML += `<span><ha-icon icon="mdi:calendar"></ha-icon> ${duePrefix}${_esc(_formatDue(item.due))}</span>`;
         if (_hasDueTime(item.due) && !done) {
-          const label = item.reminder_sent
-            ? (item.recurrence ? "Påminnelse skickad – påminner igen nästa tillfälle om den inte bockas av" : "Påminnelse skickad")
-            : "Påminnelse skickas om inte avbockad";
-          meta.innerHTML += `<span title="${_esc(label)}"><ha-icon icon="${item.reminder_sent ? "mdi:bell-check-outline" : "mdi:bell-outline"}"></ha-icon></span>`;
+          const snoozed = item.snoozed_until && new Date(item.snoozed_until) > new Date();
+          const label = snoozed
+            ? `Snoozad – påminner igen ${_formatDue(item.snoozed_until)}`
+            : item.reminder_sent
+              ? (item.recurrence ? "Påminnelse skickad – påminner igen nästa tillfälle om den inte bockas av" : "Påminnelse skickad")
+              : "Påminnelse skickas om inte avbockad";
+          const bell = snoozed ? "mdi:bell-sleep-outline" : item.reminder_sent ? "mdi:bell-check-outline" : "mdi:bell-outline";
+          meta.innerHTML += `<span title="${_esc(label)}"><ha-icon icon="${bell}"></ha-icon></span>`;
         }
       }
       if (item.recurrence)
@@ -1670,6 +1675,95 @@ class FamilyTodoPanel extends HTMLElement {
     return wrap;
   }
 
+  // Bild som följer med påminnelsenotisen. Ladda upp en egen bild (HA:s
+  // /api/image/upload, samma som Family Planner använder) eller klistra in
+  // en https://- eller /local/-länk. Backend vitlistar samma prefix.
+  _renderImageEditor(list, item) {
+    const row = document.createElement("div");
+    row.className = "ft-row ft-image-row";
+    row.innerHTML = `<span>Bild i notisen:</span>`;
+
+    const save = async (image) => {
+      try {
+        await this._hass.callWS({
+          type: "family_todo/set_item_extra",
+          entry_id: list.entry_id,
+          uid: item.uid,
+          image: image || null,
+        });
+      } catch (err) {
+        alert((err && err.message) || "Kunde inte spara bilden.");
+        return;
+      }
+      await this._reloadItems(list.entry_id);
+      this._render();
+    };
+
+    const safe = _safeImageUrl(item.image);
+    if (safe) {
+      const img = document.createElement("img");
+      img.className = "ft-image-thumb";
+      img.src = safe;
+      img.alt = "";
+      row.appendChild(img);
+    }
+
+    const urlInput = document.createElement("input");
+    urlInput.type = "text";
+    urlInput.placeholder = "https://… eller /local/…";
+    urlInput.value = item.image || "";
+    row.appendChild(urlInput);
+
+    const saveBtn = document.createElement("button");
+    saveBtn.className = "secondary";
+    saveBtn.textContent = "Spara";
+    saveBtn.addEventListener("click", () => save(urlInput.value.trim()));
+    row.appendChild(saveBtn);
+
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/*";
+    fileInput.style.display = "none";
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      try {
+        await save(await this._uploadImage(file));
+      } catch (err) {
+        alert("Kunde inte ladda upp bilden.");
+      }
+    });
+    row.appendChild(fileInput);
+
+    const uploadBtn = document.createElement("button");
+    uploadBtn.className = "secondary";
+    uploadBtn.textContent = "Ladda upp…";
+    uploadBtn.addEventListener("click", () => fileInput.click());
+    row.appendChild(uploadBtn);
+
+    if (item.image) {
+      const removeBtn = document.createElement("button");
+      removeBtn.className = "secondary";
+      removeBtn.textContent = "Ta bort";
+      removeBtn.addEventListener("click", () => save(null));
+      row.appendChild(removeBtn);
+    }
+    return row;
+  }
+
+  async _uploadImage(file) {
+    const form = new FormData();
+    form.append("file", file);
+    const resp = await fetch(this._hass.hassUrl("/api/image/upload"), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` },
+      body: form,
+    });
+    if (!resp.ok) throw new Error("upload failed");
+    const data = await resp.json();
+    return `/api/image/serve/${data.id}/original`;
+  }
+
   _renderDueEditor(list, item) {
     const row = document.createElement("div");
     row.className = "ft-row";
@@ -1852,6 +1946,7 @@ class FamilyTodoPanel extends HTMLElement {
       detail.appendChild(assigneeRow);
 
       detail.appendChild(this._renderRecurrenceEditor(list, item));
+      detail.appendChild(this._renderImageEditor(list, item));
 
       const subtasksTitle = document.createElement("div");
       subtasksTitle.className = "ft-row";
@@ -1906,6 +2001,13 @@ class FamilyTodoPanel extends HTMLElement {
 
     return detail;
   }
+}
+
+// Samma vitlista som backend (ws_api.ALLOWED_IMAGE_PREFIXES); escapad för attribut.
+function _safeImageUrl(url) {
+  if (typeof url !== "string") return "";
+  const u = url.trim();
+  return /^(https:\/\/|\/local\/|\/api\/image\/serve\/)/.test(u) ? u : "";
 }
 
 function _hasDueTime(due) {

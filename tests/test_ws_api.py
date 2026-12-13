@@ -748,3 +748,28 @@ async def test_copied_item_starts_with_empty_log(hass):
         hass, connection, {"id": 2, "entry_id": "l1", "uid": source.uid, "section_ids": [kok.id]}
     )
     assert entity._model().get(connection.result["uids"][0]).completion_log == []
+
+
+async def test_set_item_extra_image_accepts_whitelisted_urls_and_rejects_others(hass):
+    entity = await _make_list(hass, "tasks")
+    await ws_api.ws_create_item.__wrapped__(
+        hass, _FakeConnection(), {"id": 1, "entry_id": "tasks", "summary": "Vattna granen"}
+    )
+    uid = entity._model().items[-1].uid
+
+    await ws_api.ws_set_item_extra.__wrapped__(
+        hass, _FakeConnection(), {"id": 2, "entry_id": "tasks", "uid": uid, "image": "/api/image/serve/x/original"}
+    )
+    assert entity._model().get(uid).image == "/api/image/serve/x/original"
+
+    conn = _FakeConnection()
+    await ws_api.ws_set_item_extra.__wrapped__(
+        hass, conn, {"id": 3, "entry_id": "tasks", "uid": uid, "image": "javascript:alert(1)"}
+    )
+    assert entity._model().get(uid).image == "/api/image/serve/x/original"
+    assert conn.error is not None
+
+    await ws_api.ws_set_item_extra.__wrapped__(
+        hass, _FakeConnection(), {"id": 4, "entry_id": "tasks", "uid": uid, "image": None}
+    )
+    assert entity._model().get(uid).image is None
