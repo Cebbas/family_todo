@@ -33,31 +33,43 @@ from homeassistant.util import dt as dt_util
 from .const import CONF_OWNER_USER_ID, DOMAIN, REMINDER_CHECK_INTERVAL_SECONDS
 from .notify_map import async_get_notify_map_store
 from .permissions import async_is_adult
-from .store import _MAX_CATCH_UP_STEPS
+from .store import _MAX_CATCH_UP_STEPS, Subtask, combine_description, split_description
 
-# Mobilappens "Klar"-knapp i påminnelsen (se _reminder_payload) - HA:s
-# mobilapp skickar tillbaka knappens action-sträng i ett
-# mobile_app_notification_action-event, som async_handle_notification_action
-# lyssnar på. Formatet är DONE_ACTION_PREFIX + "<entry_id>::<uid>".
+# Knapparna i påminnelsen (se _reminder_payload) - HA:s mobilapp skickar
+# tillbaka knappens action-sträng i ett mobile_app_notification_action-event,
+# som async_handle_notification_action lyssnar på. Formatet är
+# <PREFIX> + "<entry_id>::<uid>".
 DONE_ACTION_PREFIX = "FAMILY_TODO_DONE::"
+SNOOZE_ACTION_PREFIX = "FAMILY_TODO_SNOOZE::"
+SKIP_ACTION_PREFIX = "FAMILY_TODO_SKIP::"
 MOBILE_APP_ACTION_EVENT = "mobile_app_notification_action"
+SNOOZE_DURATION = timedelta(minutes=30)
 
 
 def _reminder_payload(list_name: str, entry_id: str, item) -> dict:
-    """Notisens innehåll, med en "Klar"-knapp som bockar av direkt från mobilen.
+    """Notisens innehåll, med knapparna Klar / Snooza 30 min / Hoppa över.
 
     `data.actions` är mobilappens (iOS/Android) format för actionable
-    notifications; andra notify-tjänster ignorerar fältet. `tag` gör att
-    en ny påminnelse om samma uppgift ersätter den gamla istället för att
-    staplas.
+    notifications; andra notify-tjänster ignorerar fältet. "Hoppa över"
+    finns bara för återkommande uppgifter (flyttar till nästa tillfälle
+    utan att räknas som gjord). `tag` gör att en ny påminnelse om samma
+    uppgift ersätter den gamla istället för att staplas. `image` (om satt
+    på uppgiften) visas som bild i notisen.
     """
+    ref = f"{entry_id}::{item.uid}"
+    actions = [
+        {"action": f"{DONE_ACTION_PREFIX}{ref}", "title": "Klar"},
+        {"action": f"{SNOOZE_ACTION_PREFIX}{ref}", "title": "Snooza 30 min"},
+    ]
+    if item.recurrence is not None:
+        actions.append({"action": f"{SKIP_ACTION_PREFIX}{ref}", "title": "Hoppa över"})
+    data: dict = {"tag": f"family_todo_{item.uid}", "actions": actions}
+    if item.image:
+        data["image"] = item.image
     return {
         "title": list_name,
         "message": f"Påminnelse: {item.summary}",
-        "data": {
-            "tag": f"family_todo_{item.uid}",
-            "actions": [{"action": f"{DONE_ACTION_PREFIX}{entry_id}::{item.uid}", "title": "Klar"}],
-        },
+        "data": data,
     }
 
 _LOGGER = logging.getLogger(__name__)
@@ -121,7 +133,11 @@ async def _async_check_due_reminders(hass: HomeAssistant, _now) -> None:
             if due_dt is None or due_dt > now:
                 continue
             occurrence = _current_occurrence(due_dt, item.recurrence, now)
-            if item.reminder_sent:
+            snoozed = _due_datetime(item.snoozed_until)
+            if snoozed is not None:
+                if snoozed > now:
+                    continue  # snoozad - ingenting förrän snooze-tiden är ute
+            elif item.reminder_sent:
                 reminded = _due_datetime(item.reminded_for) or due_dt
                 if reminded >= occurrence:
                     continue
@@ -153,6 +169,7 @@ async def _async_check_due_reminders(hass: HomeAssistant, _now) -> None:
                 )
             item.reminder_sent = True
             item.reminded_for = occurrence.isoformat()
+            item.snoozed_until = None
             changed = True
 
         if changed:
@@ -160,36 +177,71 @@ async def _async_check_due_reminders(hass: HomeAssistant, _now) -> None:
 
 
 async def async_handle_notification_action(hass: HomeAssistant, event: Event) -> None:
-    """Bockar av uppgiften när någon tryckt "Klar" i påminnelsen på mobilen.
+    """Hanterar knapparna i påminnelsen på mobilen: Klar, Snooza 30 min, Hoppa över.
 
-    Samma väg som en avbockning i panelen (entitetens vanliga uppdatering),
-    så en återkommande uppgift rullar vidare och loggas med vem som gjorde
-    det. Samma behörighetsregel som panelen: ett barn kan bara bocka av i en
-    lista som saknar ägare eller är dess egen (se ws_api._require_list_write_access).
+    - Klar: samma väg som en avbockning i panelen (entitetens vanliga
+      uppdatering), så en återkommande uppgift rullar vidare och loggas med
+      vem som gjorde det.
+    - Snooza 30 min: påminner igen om 30 minuter (`snoozed_until`).
+    - Hoppa över: en återkommande uppgift flyttas till nästa tillfälle utan
+      att loggas som gjord.
+    Samma behörighetsregel som panelen: ett barn kan bara ändra i en lista
+    som saknar ägare eller är dess egen (se ws_api._require_list_write_access).
     """
     action = (event.data or {}).get("action") or ""
-    if not action.startswith(DONE_ACTION_PREFIX):
+    for prefix in (DONE_ACTION_PREFIX, SNOOZE_ACTION_PREFIX, SKIP_ACTION_PREFIX):
+        if action.startswith(prefix):
+            break
+    else:
         return
-    entry_id, sep, uid = action[len(DONE_ACTION_PREFIX):].partition("::")
+    entry_id, sep, uid = action[len(prefix):].partition("::")
     if not sep:
         return
     entry_data = (hass.data.get(DOMAIN) or {}).get(entry_id)
     entity = entry_data.get("entity") if isinstance(entry_data, dict) else None
     if entity is None:
-        _LOGGER.warning("Family Todo: listan för \"Klar\"-knappen finns inte längre (%s)", entry_id)
+        _LOGGER.warning("Family Todo: listan för notisknappen finns inte längre (%s)", entry_id)
         return
 
     user_id = event.context.user_id if event.context else None
     if not await async_is_adult(hass, user_id):
         owner = entity._entry.data.get(CONF_OWNER_USER_ID)
         if owner and owner != user_id:
-            _LOGGER.warning("Family Todo: %s får inte bocka av i listan %s", user_id, entity.name)
+            _LOGGER.warning("Family Todo: %s får inte ändra i listan %s", user_id, entity.name)
             return
 
     model = await entity._store.async_load()
     item = model.get(uid)
     if item is None or item.status == "completed":
         return
+
+    if prefix == SNOOZE_ACTION_PREFIX:
+        model.update(uid, snoozed_until=(dt_util.now() + SNOOZE_DURATION).isoformat())
+        await entity._store.async_save()
+        entity.async_write_ha_state()
+        return
+
+    if prefix == SKIP_ACTION_PREFIX:
+        if item.recurrence is None:
+            return  # knappen visas bara för återkommande uppgifter
+        reset_subtasks = [
+            Subtask(id=s.id, summary=s.summary, complete=False, recurrence=s.recurrence)
+            for s in item.subtasks
+        ]
+        model.update(
+            uid,
+            due=item.recurrence.roll_due(item.due, dt_util.now()),
+            subtasks=reset_subtasks,
+            description=combine_description(
+                split_description(item.description), item.assignee, reset_subtasks, item.quantity
+            ),
+            reminder_sent=False,
+            snoozed_until=None,
+        )
+        await entity._store.async_save()
+        entity.async_write_ha_state()
+        return
+
     entity.async_set_context(event.context)
     await entity.async_update_todo_item(
         TodoItem(

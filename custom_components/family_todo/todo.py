@@ -188,6 +188,7 @@ class FamilyTodoListEntity(TodoListEntity):
                 # Nytt tillfälle, nytt due - ska kunna påminnas om igen (se
                 # reminders.py/store.py:reminder_sent).
                 reminder_sent=False,
+                snoozed_until=None,
             )
         else:
             subtasks = existing.subtasks if existing else []
@@ -202,6 +203,7 @@ class FamilyTodoListEntity(TodoListEntity):
                 description=combine_description(user_text, assignee, subtasks, quantity),
                 due=due,
                 reminder_sent=False if due_changed else existing.reminder_sent,
+                snoozed_until=None if due_changed else existing.snoozed_until,
             )
         await self._store.async_save()
         self.async_write_ha_state()

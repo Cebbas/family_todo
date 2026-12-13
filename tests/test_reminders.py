@@ -143,6 +143,8 @@ from homeassistant.core import Context  # noqa: E402
 from custom_components.family_todo.reminders import (  # noqa: E402
     DONE_ACTION_PREFIX,
     MOBILE_APP_ACTION_EVENT,
+    SKIP_ACTION_PREFIX,
+    SNOOZE_ACTION_PREFIX,
     async_handle_notification_action,
 )
 from custom_components.family_todo.store import Recurrence  # noqa: E402
@@ -162,7 +164,11 @@ async def test_reminder_carries_a_done_action(hass):
     await hass.async_block_till_done()
 
     actions = calls[0].data["data"]["actions"]
-    assert actions == [{"action": f"{DONE_ACTION_PREFIX}entry1::{uid}", "title": "Klar"}]
+    assert actions == [
+        {"action": f"{DONE_ACTION_PREFIX}entry1::{uid}", "title": "Klar"},
+        {"action": f"{SNOOZE_ACTION_PREFIX}entry1::{uid}", "title": "Snooza 30 min"},
+    ]
+    assert "image" not in calls[0].data["data"]
 
 
 async def test_done_action_completes_the_item(hass):
@@ -263,4 +269,93 @@ async def test_non_recurring_item_still_reminded_only_once(hass):
     entity._model().update(uid, assignee="Anna", due=old_due, reminder_sent=True)
 
     await _async_check_due_reminders(hass, dt_util.now())
+    assert calls == []
+
+
+# ---- Snooza / Hoppa över / bild ----
+
+def _action(prefix, uid):
+    from homeassistant.core import Event
+
+    return Event(MOBILE_APP_ACTION_EVENT, {"action": f"{prefix}entry1::{uid}"}, context=Context())
+
+
+async def test_recurring_reminder_has_skip_action_and_image(hass):
+    entity = await _make_entity(hass)
+    calls = await _setup_anna(hass)
+    await entity.async_create_todo_item(TodoItem(summary="Vattna granen"))
+    uid = entity.todo_items[0].uid
+    entity._model().update(
+        uid, assignee="Anna", due=_overdue(), recurrence=Recurrence(1, "days"), image="/api/image/serve/abc/original"
+    )
+    await _async_check_due_reminders(hass, None)
+
+    data = calls[0].data["data"]
+    assert [a["title"] for a in data["actions"]] == ["Klar", "Snooza 30 min", "Hoppa över"]
+    assert data["actions"][2]["action"] == f"{SKIP_ACTION_PREFIX}entry1::{uid}"
+    assert data["image"] == "/api/image/serve/abc/original"
+
+
+async def test_snooze_reminds_again_after_30_minutes(hass, freezer):
+    freezer.move_to("2026-12-13 20:01:00+01:00")
+    entity = await _make_entity(hass)
+    calls = await _setup_anna(hass)
+    await entity.async_create_todo_item(TodoItem(summary="Vattna granen"))
+    uid = entity.todo_items[0].uid
+    entity._model().update(
+        uid, assignee="Anna", due="2026-12-13T20:00:00+01:00", recurrence=Recurrence(1, "days")
+    )
+    await _async_check_due_reminders(hass, None)
+    assert len(calls) == 1
+
+    await async_handle_notification_action(hass, _action(SNOOZE_ACTION_PREFIX, uid))
+    assert entity._model().get(uid).snoozed_until is not None
+
+    freezer.move_to("2026-12-13 20:20:00+01:00")
+    await _async_check_due_reminders(hass, None)
+    assert len(calls) == 1  # inte än
+
+    freezer.move_to("2026-12-13 20:32:00+01:00")
+    await _async_check_due_reminders(hass, None)
+    assert len(calls) == 2
+    assert entity._model().get(uid).snoozed_until is None
+
+    await _async_check_due_reminders(hass, None)
+    assert len(calls) == 2  # snooze-påminnelsen skickas bara en gång
+
+
+async def test_skip_moves_recurring_item_to_next_occurrence_without_logging(hass, freezer):
+    freezer.move_to("2026-12-13 20:05:00+01:00")
+    entity = await _make_entity(hass)
+    await entity.async_create_todo_item(TodoItem(summary="Vattna granen"))
+    uid = entity.todo_items[0].uid
+    entity._model().update(
+        uid, due="2026-12-13T20:00:00+01:00", recurrence=Recurrence(1, "days"), reminder_sent=True
+    )
+
+    await async_handle_notification_action(hass, _action(SKIP_ACTION_PREFIX, uid))
+
+    item = entity._model().get(uid)
+    assert item.status == "needs_action"
+    assert dt_util.parse_datetime(item.due) == dt_util.parse_datetime("2026-12-14T20:00:00+01:00")
+    assert item.reminder_sent is False
+    assert item.completion_log == []
+    assert item.last_completed is None
+
+
+async def test_no_reminder_today_when_already_checked_off_today(hass, freezer):
+    freezer.move_to("2026-12-13 17:00:00+01:00")
+    entity = await _make_entity(hass)
+    calls = await _setup_anna(hass)
+    await entity.async_create_todo_item(TodoItem(summary="Vattna granen"))
+    uid = entity.todo_items[0].uid
+    entity._model().update(
+        uid, assignee="Anna", due="2026-12-13T20:00:00+01:00", recurrence=Recurrence(1, "days")
+    )
+    # Vattnad redan kl 17 - rullar till imorgon kl 20.
+    await async_handle_notification_action(hass, _action(DONE_ACTION_PREFIX, uid))
+    assert dt_util.parse_datetime(entity._model().get(uid).due) == dt_util.parse_datetime("2026-12-14T20:00:00+01:00")
+
+    freezer.move_to("2026-12-13 20:05:00+01:00")
+    await _async_check_due_reminders(hass, None)
     assert calls == []

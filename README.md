@@ -172,9 +172,21 @@ personen om uppgiften fortfarande inte är avbockad när den tiden är inne –
 en gång per tillfälle. En **återkommande** uppgift som inte bockats av
 påminns igen vid nästa tillfälle, så "Vattna granen", varje dag kl 20:00,
 påminner varje kväll tills den är gjord (ingen extra tjat samma kväll).
-Notisen har en **Klar**-knapp
-(i HA:s mobilapp) som bockar av uppgiften direkt från telefonen - en
-återkommande uppgift rullar då vidare precis som vid avbockning i panelen.
+Notisen har tre knappar (i HA:s mobilapp):
+
+- **Klar** – bockar av uppgiften direkt från telefonen. En återkommande
+  uppgift rullar vidare till nästa tillfälle precis som vid avbockning i
+  panelen.
+- **Snooza 30 min** – påminner igen om en halvtimme.
+- **Hoppa över** (bara återkommande uppgifter) – flyttar till nästa
+  tillfälle utan att räknas som gjord i historiken.
+
+Har du redan bockat av uppgiften före klockslaget kommer ingen notis den
+dagen: uppgiften har då redan flyttats till nästa tillfälle.
+
+**Bild i notisen:** under **Bild i notisen** i uppgiftens redigeringsvy kan
+du ladda upp en bild eller klistra in en `https://`- eller `/local/`-länk.
+Bilden visas i push-notisen.
 
 Två saker krävs för att det ska funka:
 

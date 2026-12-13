@@ -262,6 +262,12 @@ class TodoItemData:
     # återkommande uppgift som inte bockats av påminns det igen vid nästa
     # tillfälle (se reminders.py). None = `due` självt (äldre data).
     reminded_for: str | None = None
+    # "Snooza 30 min" från notisen: påminn igen vid den här tiden (ISO).
+    # Nollställs när påminnelsen skickats eller `due` ändras.
+    snoozed_until: str | None = None
+    # Bild som följer med påminnelsenotisen (https://, /local/ eller
+    # /api/image/serve/ - se ws_api.ALLOWED_IMAGE_PREFIXES).
+    image: str | None = None
     quantity: str | None = None  # fritext, t.ex. "2" eller "500 g" - mest för inköpslistor
     completion_log: list[CompletionLogEntry] = field(default_factory=list)  # äldst först
 
@@ -279,6 +285,8 @@ class TodoItemData:
             "last_completed": self.last_completed,
             "reminder_sent": self.reminder_sent,
             "reminded_for": self.reminded_for,
+            "snoozed_until": self.snoozed_until,
+            "image": self.image,
             "quantity": self.quantity,
             "completion_log": [e.to_dict() for e in self.completion_log],
         }
@@ -299,6 +307,8 @@ class TodoItemData:
             last_completed=data.get("last_completed"),
             reminder_sent=bool(data.get("reminder_sent", False)),
             reminded_for=data.get("reminded_for"),
+            snoozed_until=data.get("snoozed_until"),
+            image=data.get("image"),
             quantity=data.get("quantity"),
             completion_log=[CompletionLogEntry.from_dict(e) for e in data.get("completion_log") or []],
         )

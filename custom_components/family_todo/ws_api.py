@@ -67,6 +67,11 @@ def _entry_to_dict(entry) -> dict:
     }
 
 
+# Bild-URL:er som får följa med en påminnelsenotis (samma vitlista som
+# Family Planner-kortet använder för sina bilder).
+ALLOWED_IMAGE_PREFIXES = ("https://", "/local/", "/api/image/serve/")
+
+
 def _item_to_dict(item) -> dict:
     done, total = item.subtask_progress
     return {
@@ -87,6 +92,8 @@ def _item_to_dict(item) -> dict:
         "recurrence": item.recurrence.to_dict() if item.recurrence else None,
         "last_completed": item.last_completed,
         "reminder_sent": item.reminder_sent,
+        "snoozed_until": item.snoozed_until,
+        "image": item.image,
         "quantity": item.quantity,
         "completion_log": [e.to_dict() for e in item.completion_log],
     }
@@ -474,6 +481,7 @@ def _roll_recurring_subtasks(old_subtasks: list, new_subtasks: list) -> list:
         vol.Optional("section_id"): vol.Any(str, None),
         vol.Optional("recurrence"): vol.Any(RECURRENCE_SCHEMA, None),
         vol.Optional("quantity"): vol.Any(str, None),
+        vol.Optional("image"): vol.Any(vol.All(str, vol.Length(max=500)), None),
     }
 )
 @websocket_api.async_response
@@ -510,6 +518,14 @@ async def ws_set_item_extra(hass: HomeAssistant, connection, msg):
         changes["recurrence"] = Recurrence.from_dict(msg["recurrence"]) if msg["recurrence"] else None
     if "quantity" in msg:
         changes["quantity"] = (msg["quantity"] or "").strip() or None
+    if "image" in msg:
+        image = (msg["image"] or "").strip() or None
+        if image and not image.startswith(ALLOWED_IMAGE_PREFIXES):
+            connection.send_error(
+                msg["id"], "invalid_format", "Bilden måste vara en https://-, /local/- eller uppladdad bild"
+            )
+            return
+        changes["image"] = image
     if "assignee" in changes or "subtasks" in changes or "quantity" in changes:
         # Håll description-sammanfattningen (syns i HA:s eget todo-kort
         # och för röstassistenten) i synk med den nya tilldelningen/
