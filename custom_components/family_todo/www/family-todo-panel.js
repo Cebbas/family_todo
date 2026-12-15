@@ -153,6 +153,8 @@ class FamilyTodoPanel extends HTMLElement {
         .ft-dragging { opacity: .4; }
         .ft-drop-before { box-shadow: inset 0 3px 0 var(--primary-color); }
         .ft-drop-after { box-shadow: inset 0 -3px 0 var(--primary-color); }
+        .ft-unsectioned-drop { display: none; }
+        :host(.ft-item-dragging) .ft-unsectioned-drop { display: block; }
         .ft-drop-into { outline: 2px dashed var(--primary-color); outline-offset: 2px; border-radius: 6px; }
         .ft-qty { font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 999px; white-space: nowrap;
           background: var(--primary-color); color: var(--text-primary-color, white); flex-shrink: 0; }
@@ -990,6 +992,17 @@ class FamilyTodoPanel extends HTMLElement {
       const unsectioned = items.filter((i) => !i.section_id);
       if (unsectioned.length) {
         card.appendChild(this._renderSectionGroup(list, null, unsectioned));
+      } else {
+        // Tom "Utan sektion": dold, men dyker upp som släppyta medan en
+        // uppgift dras (värdklassen ft-item-dragging, se _startDrag) - så
+        // en uppgift kan dras ut ur sin sektion även när gruppen är tom.
+        const drop = document.createElement("div");
+        drop.className = "ft-section ft-unsectioned-drop";
+        drop.dataset.sectionId = "";
+        drop.innerHTML = `<div class="ft-section-header"><ha-icon icon="mdi:tray"></ha-icon>
+          <span class="ft-section-name">Utan sektion</span></div>
+          <div class="ft-empty">Släpp här för att ta bort uppgiften från sin sektion.</div>`;
+        card.appendChild(drop);
       }
     }
 
@@ -1179,6 +1192,7 @@ class FamilyTodoPanel extends HTMLElement {
       // Äldre webbläsare - fungerar ändå så länge pekaren stannar över handtaget.
     }
     sourceEl.classList.add("ft-dragging");
+    if (kind === "item") this.classList.add("ft-item-dragging");
     const scroller = this._scrollParent();
     let target = null;
     const clearMarks = () => {
@@ -1201,6 +1215,7 @@ class FamilyTodoPanel extends HTMLElement {
       handle.removeEventListener("pointercancel", onEnd);
       clearMarks();
       sourceEl.classList.remove("ft-dragging");
+      this.classList.remove("ft-item-dragging");
       if (e.type !== "pointerup" || !target) return;
       try {
         if (kind === "item") await this._dropItem(data, target);

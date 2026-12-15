@@ -176,8 +176,8 @@ början. Själva återkommande-delen är klar (se ovan); resten återstår.
   (alla / en person / ej tilldelade) och "Sortera:" (egen ordning /
   förfallodatum / tilldelad / namn) per lista, sparas per webbläsare.
   Dra-och-släpp av uppgifter är bara aktivt i "Egen ordning"
-- [ ] Släppyta för "Utan sektion" även när den gruppen är tom (idag syns
-  den bara när den har uppgifter - flytta dit via rullgardinen annars)
+- [x] Släppyta för "Utan sektion" även när den gruppen är tom - visas
+  bara medan en uppgift dras (värdklassen `ft-item-dragging`), v0.8.6
 - [x] "Kommande"-grupp per sektion: återkommande uppgifter med mer än
   20 % av intervallet kvar till nästa förfallodatum hamnar i en hopfälld
   "Kommande (n)"-grupp längst ner i sin sektion (`_isUpcoming` i panelen)
